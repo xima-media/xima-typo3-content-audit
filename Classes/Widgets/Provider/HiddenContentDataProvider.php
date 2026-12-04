@@ -7,6 +7,7 @@ namespace Xima\XimaTypo3ContentAudit\Widgets\Provider;
 use TYPO3\CMS\Core\Database\Connection;
 use TYPO3\CMS\Core\Database\Query\Restriction\HiddenRestriction;
 use TYPO3\CMS\Dashboard\Widgets\ListDataProviderInterface;
+use Xima\XimaTypo3ContentAudit\Service\PageAccessFilter;
 use Xima\XimaTypo3ContentAudit\Service\PagePreviewUrlProvider;
 
 class HiddenContentDataProvider implements ListDataProviderInterface
@@ -22,7 +23,8 @@ class HiddenContentDataProvider implements ListDataProviderInterface
 
     public function __construct(
         protected readonly PagePreviewUrlProvider $previewUrlProvider,
-        private readonly \TYPO3\CMS\Core\Database\ConnectionPool $connectionPool
+        private readonly \TYPO3\CMS\Core\Database\ConnectionPool $connectionPool,
+        private readonly PageAccessFilter $pageAccessFilter
     ) {
     }
 
@@ -44,45 +46,70 @@ class HiddenContentDataProvider implements ListDataProviderInterface
     */
     public function getItems(): array
     {
-        $matchingContent = $this->fetchMatchingItems();
-        $matchCount = count($matchingContent);
-
-        $totalCountQueryBuilder = $this->connectionPool->getQueryBuilderForTable('tt_content');
-        $totalCountQueryBuilder->getRestrictions()
-            ->removeByType(HiddenRestriction::class);
-        $totalCount = (int)$totalCountQueryBuilder
-            ->count('uid')
-            ->from('tt_content')
-            ->executeQuery()
-            ->fetchOne();
-
-        // Check if user has access to edit the content record
+        // Only content on pages the user may edit, both in the list and in the counters
         $accessibleContent = [];
+        $totalCount = 0;
         if ($GLOBALS['BE_USER']->check('tables_modify', 'tt_content')) {
-            foreach ($matchingContent as $content) {
-                $pageRecord = [
-                    'uid' => $content['pid'],
-                    'perms_userid' => $content['perms_userid'],
-                    'perms_groupid' => $content['perms_groupid'],
-                    'perms_user' => $content['perms_user'],
-                    'perms_group' => $content['perms_group'],
-                    'perms_everybody' => $content['perms_everybody'],
-                ];
-                if (!$GLOBALS['BE_USER']->doesUserHaveAccess($pageRecord, 2)) {
-                    continue;
-                }
-                $accessibleContent[] = $content;
-                if (count($accessibleContent) >= self::DISPLAY_LIMIT) {
-                    break;
-                }
-            }
+            $accessibleContent = $this->pageAccessFilter->filterEditable($this->fetchMatchingItems(), 'pid');
+            $totalCount = $this->countEditableContent();
         }
+        $matchCount = count($accessibleContent);
+        $accessibleContent = array_slice($accessibleContent, 0, self::DISPLAY_LIMIT);
 
         return [
             'matchCount' => $matchCount,
             'totalCount' => $totalCount,
             'results' => $this->fetchContentDetails($accessibleContent),
         ];
+    }
+
+    /**
+    * Count all content elements (including hidden ones) on pages the user may edit
+    */
+    private function countEditableContent(): int
+    {
+        $queryBuilder = $this->connectionPool->getQueryBuilderForTable('tt_content');
+        $queryBuilder->getRestrictions()
+            ->removeByType(HiddenRestriction::class);
+
+        if ($this->pageAccessFilter->isAdmin()) {
+            return (int)$queryBuilder
+                ->count('uid')
+                ->from('tt_content')
+                ->executeQuery()
+                ->fetchOne();
+        }
+
+        // Count per page, so access only needs to be checked once per page
+        $contentCountsByPage = $queryBuilder
+            ->select(
+                'content.pid',
+                'page.perms_userid',
+                'page.perms_groupid',
+                'page.perms_user',
+                'page.perms_group',
+                'page.perms_everybody'
+            )
+            ->addSelectLiteral('COUNT(content.uid) AS contentCount')
+            ->from('tt_content', 'content')
+            ->innerJoin(
+                'content',
+                'pages',
+                'page',
+                'page.uid = content.pid'
+            )
+            ->groupBy(
+                'content.pid',
+                'page.perms_userid',
+                'page.perms_groupid',
+                'page.perms_user',
+                'page.perms_group',
+                'page.perms_everybody'
+            )
+            ->executeQuery()
+            ->fetchAllAssociative();
+
+        return (int)array_sum(array_column($this->pageAccessFilter->filterEditable($contentCountsByPage, 'pid'), 'contentCount'));
     }
 
     /**

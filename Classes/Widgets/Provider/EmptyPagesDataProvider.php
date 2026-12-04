@@ -6,6 +6,7 @@ namespace Xima\XimaTypo3ContentAudit\Widgets\Provider;
 
 use TYPO3\CMS\Core\Database\Connection;
 use TYPO3\CMS\Dashboard\Widgets\ListDataProviderInterface;
+use Xima\XimaTypo3ContentAudit\Service\PageAccessFilter;
 use Xima\XimaTypo3ContentAudit\Service\PageCountProvider;
 use Xima\XimaTypo3ContentAudit\Service\PagePreviewUrlProvider;
 
@@ -31,6 +32,7 @@ class EmptyPagesDataProvider implements ListDataProviderInterface
     public function __construct(
         protected readonly PagePreviewUrlProvider $previewUrlProvider,
         private readonly PageCountProvider $pageCountProvider,
+        private readonly PageAccessFilter $pageAccessFilter,
         private readonly \TYPO3\CMS\Core\Database\ConnectionPool $connectionPool
     ) {
     }
@@ -56,26 +58,13 @@ class EmptyPagesDataProvider implements ListDataProviderInterface
     */
     public function getItems(): array
     {
-        $matchingPages = $this->fetchMatchingItems();
-        $matchCount = count($matchingPages);
-        $totalCount = $this->pageCountProvider->getTotalPageCount();
-
-        // Check if user has access to edit page record
-        $accessiblePages = [];
-        foreach ($matchingPages as $page) {
-            if (!$GLOBALS['BE_USER']->doesUserHaveAccess($page, 2)) { // 2 = edit page
-                continue;
-            }
-            $accessiblePages[] = $page;
-            if (count($accessiblePages) >= self::DISPLAY_LIMIT) {
-                break;
-            }
-        }
+        // Only pages the user may edit, both in the list and in the counters
+        $accessiblePages = $this->pageAccessFilter->filterEditable($this->fetchMatchingItems());
 
         return [
-            'matchCount' => $matchCount,
-            'totalCount' => $totalCount,
-            'results' => $this->fetchPageDetails($accessiblePages),
+            'matchCount' => count($accessiblePages),
+            'totalCount' => $this->pageCountProvider->getEditablePageCount(),
+            'results' => $this->fetchPageDetails(array_slice($accessiblePages, 0, self::DISPLAY_LIMIT)),
         ];
     }
 
