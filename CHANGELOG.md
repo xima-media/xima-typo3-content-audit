@@ -1,5 +1,9 @@
 # Changelog
 
+## [Unreleased]
+
+- Bugfix: Check access of content elements in recent changes widget against their page
+
 ## [1.9.0] - 2026-11-02
 
 - Feature: Add widget for searches without results (indexed_search)
