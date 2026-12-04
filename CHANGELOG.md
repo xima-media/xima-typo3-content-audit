@@ -1,5 +1,9 @@
 # Changelog
 
+## [Unreleased]
+
+- Bugfix: Only count pages and content elements the user may edit in page and content widgets
+
 ## [1.9.0] - 2026-11-02
 
 - Feature: Add widget for searches without results (indexed_search)
