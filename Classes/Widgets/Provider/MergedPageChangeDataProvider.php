@@ -152,6 +152,11 @@ class MergedPageChangeDataProvider implements ListDataProviderInterface
         $pageUids = array_column($pages, 'uid');
 
         $queryBuilder = $this->connectionPool->getQueryBuilderForTable('pages');
+
+        // Pages are already filtered by fetchMatchingItems(), which ignores start and end times,
+        // so default restrictions would drop scheduled or expired pages here
+        $queryBuilder->getRestrictions()->removeAll();
+
         $rows = $queryBuilder
             ->select('uid', 'title as pageTitle', 'slug as pageSlug', 'crdate as created')
             ->from('pages')
